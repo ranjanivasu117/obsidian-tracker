@@ -6,6 +6,8 @@ import { exportExcel, saveFile } from './export.js';
 
 const TYPES_BLANK = 'Unassigned type';
 const typeOf = (p) => p.type || TYPES_BLANK;
+const ACRONYMS = new Set(['LSS', 'BESS', 'CRESS', 'BDC']);
+const typeLabel = (t) => t.split(/([ /])/).map((w, i) => (ACRONYMS.has(w) ? w : i ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase())).join('');
 const initials = (n) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
 function useList(store, kind, arg, onError) {
@@ -57,14 +59,16 @@ function Step({ t, ctx, showProject }) {
     <li class={t.done ? 'step done' : 'step'}>
       <input type="checkbox" id={`t-${t.id}`} checked={t.done} disabled={t.superseded} onChange={toggle} aria-label={`Mark done: ${t.text}`} />
       <button type="button" class="step-body" onClick={() => open({ kind: 'task', task: t })}>
-        {showProject && <strong>{showProject}</strong>}
-        <span class="step-text">{t.text}</span>
-        <span class="meta">
+        <span class="step-main">
+          {showProject && <strong>{showProject}</strong>}
+          <span class="step-text">{t.text}</span>
+          {t.week < week && !t.done && !t.superseded && <span class="since">Open since {fmt(t.week)}</span>}
+        </span>
+        <span class="who">
           {t.pics.map((id) => members.get(id)).filter(Boolean).map((m) => <Pic key={m.id} m={m} />)}
           {!t.pics.length && !t.done && !t.superseded && <span class="tag-pic">Tag PIC</span>}
-          {t.due && <span class={late ? 'late' : ''}>{late ? 'Overdue, ' : 'Due '}{fmt(t.due)}</span>}
-          {t.week < week && !t.done && !t.superseded && <span>Carried from {fmt(t.week)}</span>}
         </span>
+        <span class={late ? 'due late' : 'due'}>{t.due ? `${late ? 'Overdue ' : ''}${fmt(t.due)}` : ''}</span>
       </button>
     </li>
   );
@@ -180,7 +184,7 @@ function ProjectSheet({ project, ctx, onClose }) {
     <Sheet title={project.name} onClose={onClose}>
       {edit ? <ProjectForm project={project} ctx={ctx} onClose={() => setEdit(false)} /> : (
         <>
-          <p class="context">{[typeOf(project), project.category].filter(Boolean).join(', ')}</p>
+          <p class="context">{[typeLabel(typeOf(project)), project.category].filter(Boolean).join(', ')}</p>
           <p class="prose">{project.background || 'No background recorded.'}</p>
           <div class="actions">
             <button type="button" onClick={() => setEdit(true)}>Edit details</button>
@@ -205,29 +209,33 @@ function ProjectSheet({ project, ctx, onClose }) {
   );
 }
 
+const STEPS_SHOWN = 3;
 function Row({ p, update, steps, ctx }) {
   const { open, week, members } = ctx;
+  const detail = () => open({ kind: 'project', id: p.id });
+  const done = Boolean(update?.progress);
+  const more = steps.length - STEPS_SHOWN;
   return (
     <article class="row">
-      <button type="button" class="proj" onClick={() => open({ kind: 'project', id: p.id })}>
+      <button type="button" class="proj" onClick={detail}>
         <span class="no">{p.no}</span>
-        <span>
-          <strong>{p.name}</strong>
-          <span class="kind">{[typeOf(p), p.category].filter(Boolean).join(', ')}</span>
-          {p.background && <span class="bg">{p.background}</span>}
-        </span>
+        <span><strong>{p.name}</strong>{p.category && <span class="kind">{p.category}</span>}</span>
       </button>
+      <span class={done ? 'status ok' : 'status wait'}>{done ? 'Updated' : 'Awaiting'}</span>
       <section>
         <h3 class="cell-h">Progress</h3>
-        <button type="button" class={update?.progress ? 'progress' : 'progress none'} onClick={() => open({ kind: 'progress', id: p.id })}>
-          {update?.progress || 'Add progress for this week'}
+        <button type="button" class={done ? 'progress' : 'progress none'} onClick={() => open({ kind: 'progress', id: p.id })}>
+          <span>{update?.progress || 'Add progress'}</span>
         </button>
-        {update?.progress && update.updatedAt ? <p class="audit">{members.get(update.updatedBy)?.name}, {stamp(update.updatedAt)}</p> : null}
+        {done && update.updatedAt ? <p class="audit">{members.get(update.updatedBy)?.name}, {stamp(update.updatedAt)}</p> : null}
       </section>
       <section>
         <h3 class="cell-h">Next steps</h3>
-        <ul class="steps">{steps.map((t) => <Step key={t.id} t={t} ctx={ctx} />)}</ul>
-        <button type="button" class="add" onClick={() => open({ kind: 'task', task: { projectId: p.id, week } })}>Add next step</button>
+        <ul class="steps">{steps.slice(0, STEPS_SHOWN).map((t) => <Step key={t.id} t={t} ctx={ctx} />)}</ul>
+        <div class="row-foot">
+          <button type="button" class="add" onClick={() => open({ kind: 'task', task: { projectId: p.id, week } })}>Add next step</button>
+          {more > 0 && <button type="button" class="add" onClick={detail}>{more} more</button>}
+        </div>
       </section>
     </article>
   );
@@ -265,24 +273,25 @@ function WeekView({ ctx, updates, tasks }) {
     if (show === 'late' && !pending.some(isLate)) return false;
     return !q || [p.name, p.background, p.type, p.category, u, ...steps.map((t) => t.text)].join(' ').toLowerCase().includes(q.toLowerCase());
   });
-  const Stat = ({ id, n, label, alarm }) => (
-    <button type="button" class={alarm && n ? 'stat alarm' : 'stat'} aria-pressed={show === id} onClick={() => setShow(show === id ? '' : id)}><b>{n}</b><span>{label}</span></button>
+  const groups = [...new Set(rows.map(typeOf))].sort((a, b) => (a === TYPES_BLANK) - (b === TYPES_BLANK)).map((g) => [g, rows.filter((p) => typeOf(p) === g)]);
+  const Stat = ({ id, n, label }) => (
+    <button type="button" class={n ? `stat ${id}` : 'stat'} aria-pressed={show === id} onClick={() => setShow(show === id ? '' : id)}><b>{n}</b><span>{label}</span></button>
   );
   return (
     <>
       <section class="readout" aria-label="Week summary">
         <div class="lead">
-          <p><b>{updated}</b> of {live.length} projects updated</p>
+          <p><b>{updated}</b> <span>of {live.length} projects updated</span></p>
           <div class="bar" role="presentation"><i style={{ width: `${live.length ? (updated / live.length) * 100 : 0}%` }} /></div>
         </div>
         <Stat id="missing" n={live.length - updated} label="Awaiting update" />
         <Stat id="untagged" n={untagged} label="Steps without PIC" />
-        <Stat id="late" n={late} label="Overdue steps" alarm />
+        <Stat id="late" n={late} label="Overdue steps" />
       </section>
       <div class="filters">
         <input id="q" type="search" placeholder="Search projects and steps" aria-label="Search projects and steps" value={q} onInput={(e) => setQ(e.target.value)} />
         <select id="f-type" aria-label="Project type" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">All types</option>{[...new Set(projects.map(typeOf))].sort().map((t) => <option value={t}>{t}</option>)}
+          <option value="">All types</option>{[...new Set(projects.map(typeOf))].sort().map((t) => <option value={t}>{typeLabel(t)}</option>)}
         </select>
         <select id="f-pic" aria-label="Person in charge" value={pic} onChange={(e) => setPic(e.target.value)}>
           <option value="">Everyone</option>{[...members.values()].map((m) => <option value={m.id}>{m.name}{m.id === me.id ? ' (me)' : ''}</option>)}
@@ -294,8 +303,13 @@ function WeekView({ ctx, updates, tasks }) {
         {ctx.store.live && <button type="button" onClick={() => exportExcel({ projects: live, up, byProject, members, label: weekLabel(week, ctx.closeOffset), week }).catch((e) => ctx.fail(explain(e)))}>Export to Excel</button>}
       </div>
       <div class="board">
-        <div class="cols" aria-hidden="true"><span>Project</span><span>Progress</span><span>Next steps</span></div>
-        {rows.map((p) => <Row key={p.id} p={p} update={up.get(p.id)} steps={byProject.get(p.id) || []} ctx={ctx} />)}
+        <div class="cols" aria-hidden="true"><span>Project</span><span>Status</span><span>Progress this week</span><span class="cols-step"><span>Next step</span><span>PIC</span><span>Due</span></span></div>
+        {groups.map(([name, list]) => (
+          <section class="group" key={name}>
+            <h3>{typeLabel(name)} <span>{list.length}</span></h3>
+            {list.map((p) => <Row key={p.id} p={p} update={up.get(p.id)} steps={byProject.get(p.id) || []} ctx={ctx} />)}
+          </section>
+        ))}
         {!rows.length && <p class="empty">{projects.length ? 'No projects match these filters.' : 'No projects yet. Add the first one.'}</p>}
       </div>
     </>
@@ -419,12 +433,12 @@ function Workspace({ store, me }) {
         <div class="me"><span>{members.get(me.id)?.name}</span>{store.live && <button type="button" onClick={() => store.signOut()}>Sign out</button>}</div>
       </header>
       {!store.live && <p class="banner">Design preview. Changes reset when the page reloads.</p>}
-      <main>
+      <main class={tab}>
         {tab === 'week' && (
           <>
             <div class="weekbar">
               <button type="button" aria-label="Previous week" onClick={() => setWeek(addDays(week, -7))}>Previous</button>
-              <div><h2>{weekLabel(week, closeOffset)}</h2><p>{status}{week !== now && <button type="button" class="link" onClick={() => setWeek(now)}>Go to this week</button>}</p></div>
+              <div><h2>{weekLabel(week, closeOffset)}</h2><p><span class={`state ${status.split(' ')[0].toLowerCase()}`}>{status}</span>{week !== now && <button type="button" class="link" onClick={() => setWeek(now)}>Go to this week</button>}</p></div>
               <button type="button" aria-label="Next week" onClick={() => setWeek(addDays(week, 7))}>Next</button>
             </div>
             <WeekView ctx={ctx} updates={updates} tasks={tasks} />

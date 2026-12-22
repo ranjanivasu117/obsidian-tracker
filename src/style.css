@@ -100,3 +100,14 @@ input[role=switch]{appearance:none;position:relative;width:46px;height:26px;bord
 @media(max-width:700px){.top h1{font-size:23px;padding:11px 0}.mark{width:29px;height:29px}.weekbar{padding-bottom:12px}.strip{padding-bottom:54px}
 .load{display:flex;overflow-x:auto;margin-inline:-16px;padding:12px 16px 0;scrollbar-width:none}.load button{flex:0 0 132px}.toast{bottom:74px}}
 @media(prefers-reduced-motion:no-preference){button,.row{transition:background-color .15s,color .15s,border-color .15s,box-shadow .15s}.stat:hover,.load button:hover{box-shadow:0 5px 14px #0a2a5e2e}.load u{transition:width .3s}.menu,.toast{animation:rise .16s ease-out}dialog[open]{animation:rise .2s ease-out}input[role=switch]::before{transition:left .15s}@keyframes rise{from{opacity:0;transform:translateY(8px)}}}
+/* Each project is its own bordered block, with ruled columns inside it. */
+.board{background:none;border:0;border-radius:0;overflow:visible}
+.cols,.row{gap:0;padding:0}.cols{border-radius:8px}.cols>span{padding:11px 16px}.cols>.cols-step{padding-left:46px}.cols>span+span{border-left:1px solid #ffffff3d}
+.group{padding-top:14px}.group>h3{border:1px solid #b9cdec;border-radius:8px;overflow:hidden}
+.row{margin-top:12px;padding:0;background:var(--panel);border:1.5px solid #9fb0c9;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px #0a2a5e1f}
+.row:hover{background:var(--panel);border-color:var(--blue)}
+.row>*{padding:14px 16px}.row>*+*{border-left:1px solid #c3cedd}
+.row>.proj{padding:14px 12px;border-radius:0;background:var(--tint)}.row>.proj strong{font-size:16px;font-weight:700;color:var(--navy)}
+.step+.step{border-top-color:#cfd8e5}
+@media(max-width:1000px){.row>.proj{grid-column:1;padding:12px 14px}.row>.cell-status{padding:12px 14px;border-left:0;background:var(--tint)}.row>section{padding:12px 14px;border-left:0;border-top:1px solid #c3cedd}.cell-h{color:var(--navy);font-weight:700}}
+.group>h3{background:#c6d9f7;border-color:#9dbbe9;font-size:16px}.group>h3 button:hover{background:#b5cdf3}

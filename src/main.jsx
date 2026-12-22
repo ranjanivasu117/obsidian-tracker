@@ -275,7 +275,7 @@ function Row({ p, entry, steps, ctx }) {
         <span class="no">{p.no}</span>
         <span><strong>{p.name}</strong>{p.category && <span class="kind">{p.category}</span>}</span>
       </button>
-      <span class={`status ${tone}`}>{label}</span>
+      <div class="cell-status"><span class={`status ${tone}`}>{label}</span></div>
       <section>
         <h3 class="cell-h">Progress</h3>
         <button type="button" class={entry ? 'progress' : 'progress none'} onClick={() => open({ kind: 'progress', id: p.id })}>

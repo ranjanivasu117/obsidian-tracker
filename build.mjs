@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 const common = { bundle: true, minify: true, format: 'iife', target: 'es2021', jsx: 'automatic', jsxImportSource: 'preact', legalComments: 'none' };
 const font = 'node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2';
@@ -8,6 +9,13 @@ if (!previewSeed) {
   await build({ ...common, entryPoints: ['src/entry-live.js'], outfile: 'docs/app.js' });
   for (const f of ['index.html', 'style.css', 'icon.svg', 'manifest.webmanifest']) await copyFile(`src/${f}`, `docs/${f}`);
   await copyFile(font, 'docs/instrument-sans.woff2');
+  // A content hash on each file makes browsers fetch a new release at once instead of a cached copy.
+  let html = await readFile('src/index.html', 'utf8');
+  for (const f of ['style.css', 'config.js', 'app.js']) {
+    const hash = createHash('sha256').update(await readFile(`docs/${f}`)).digest('hex').slice(0, 10);
+    html = html.replace(`"${f}"`, `"${f}?v=${hash}"`);
+  }
+  await writeFile('docs/index.html', html);
   await writeFile('docs/.nojekyll', '');
 } else {
   // node build.mjs <seed.json> <out.html>: one self-contained page with in-memory data.

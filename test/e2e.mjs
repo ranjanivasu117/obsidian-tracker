@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 const shots = process.env.SHOTS;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const server = createServer(async (q, r) => {
-  const f = q.url === '/' ? '/index.html' : q.url;
+  const path = q.url.split('?')[0];
+  const f = path === '/' ? '/index.html' : path;
   if (f === '/config.js') return r.end(`window.TRACKER={emulator:true,firebase:{apiKey:'demo',authDomain:'x',projectId:'demo-tracker',appId:'x'}}`);
   try { const b = await readFile('docs' + f); r.setHeader('content-type', types[extname(f)] || 'text/plain'); r.end(b); } catch { r.statusCode = 404; r.end(); }
 }).listen(5055);

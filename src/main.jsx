@@ -6,8 +6,13 @@ import { exportExcel, saveFile } from './export.js';
 
 const TYPES_BLANK = 'Unassigned type';
 const typeOf = (p) => p.type || TYPES_BLANK;
-const ACRONYMS = new Set(['LSS', 'BESS', 'CRESS', 'BDC']);
-const typeLabel = (t) => t.split(/([ /])/).map((w, i) => (ACRONYMS.has(w) ? w : i ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase())).join('');
+// Long capitalised words from the original list read as sentence case; short ones are usually acronyms.
+const KEEP = new Set(['CRESS']);
+const typeLabel = (t) => t.split(/([ /])/).map((w, i) => (!/^[A-Z]+$/.test(w) || KEEP.has(w) || (w.length < 5 && w !== 'LAND') ? w : i ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase())).join('');
+const LISTS = [['type', 'types', 'Project type', typeLabel], ['category', 'categories', 'Category', (x) => x]];
+// Everything in use, plus anything the admin has added ahead of use.
+const optionsFor = (ctx, field, list) => [...new Set([...ctx.projects.map((p) => p[field]), ...(ctx.settings[list] || [])].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const sameAs = (options, text) => options.find((o) => o.toLowerCase() === text.toLowerCase()) || text;
 const initials = (n) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
 function useList(store, kind, arg, onError) {
@@ -196,13 +201,42 @@ function PicMenu({ task, rect, ctx, onClose }) {
   );
 }
 
+// Pick from the list, or add a new entry without leaving the project.
+function Choice({ id, label, value, options, show, onPick }) {
+  const [adding, setAdding] = useState(false);
+  const [text, setText] = useState('');
+  const add = () => {
+    const clean = text.trim().replace(/\s+/g, ' ');
+    if (clean) onPick(sameAs(options, clean));
+    setAdding(false); setText('');
+  };
+  return (
+    <div class="choice">
+      <label for={id}>{label}</label>
+      {adding ? (
+        <div class="adder">
+          <input id={id} maxLength="60" placeholder={`New ${label.toLowerCase()}`} value={text} onInput={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} ref={(el) => el && el !== document.activeElement && !text && el.focus()} />
+          <button type="button" class="primary" onClick={add}>Add</button>
+          <button type="button" onClick={() => { setAdding(false); setText(''); }}>Cancel</button>
+        </div>
+      ) : (
+        <select id={id} value={value} onChange={(e) => (e.target.value === '+' ? setAdding(true) : onPick(e.target.value))}>
+          <option value="">Not set</option>
+          {[...new Set([...options, value].filter(Boolean))].map((o) => <option key={o} value={o}>{show(o)}</option>)}
+          <option value="+">Add new {label.toLowerCase()}</option>
+        </select>
+      )}
+    </div>
+  );
+}
+
 function ProjectForm({ project, ctx, onClose }) {
   const [f, setF] = useState({ name: '', type: '', category: '', background: '', ...project });
   const on = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const uniq = (k) => [...new Set(ctx.projects.map((p) => p[k]).filter(Boolean))].sort();
   const save = async () => {
     if (!f.name.trim()) throw new Error('Enter a project name before saving.');
-    const data = { name: f.name.trim(), type: f.type.trim().toUpperCase(), category: f.category.trim(), background: f.background.trim() };
+    const data = { name: f.name.trim(), type: f.type, category: f.category, background: f.background.trim() };
     await ctx.store.saveProject(project ? { id: project.id, ...data } : { no: Math.max(0, ...ctx.projects.map((p) => p.no)) + 1, ...data });
     onClose();
   };
@@ -210,10 +244,7 @@ function ProjectForm({ project, ctx, onClose }) {
     <Form onSave={save}>
       <label for="p-name">Project name or partner</label>
       <input id="p-name" maxLength="200" value={f.name} onInput={on('name')} />
-      <div class="pair">
-        <div><label for="p-type">Project type</label><input id="p-type" list="types" value={f.type} onInput={on('type')} /><datalist id="types">{uniq('type').map((x) => <option value={x} />)}</datalist></div>
-        <div><label for="p-cat">Category</label><input id="p-cat" list="cats" value={f.category} onInput={on('category')} /><datalist id="cats">{uniq('category').map((x) => <option value={x} />)}</datalist></div>
-      </div>
+      <div class="pair">{LISTS.map(([field, list, label, show]) => <Choice key={field} id={`p-${field}`} label={label} value={f[field]} options={optionsFor(ctx, field, list)} show={show} onPick={(v) => setF((x) => ({ ...x, [field]: v }))} />)}</div>
       <label for="p-bg">Previous discussion and background</label>
       <textarea id="p-bg" rows="5" value={f.background} onInput={on('background')} />
     </Form>
@@ -225,12 +256,13 @@ function ProjectSheet({ project, ctx, onClose }) {
   const tasks = useList(ctx.store, 'projectTasks', project.id, ctx.fail);
   const [edit, setEdit] = useState(false);
   const weeks = [...new Set([...(updates || []), ...(tasks || [])].map((x) => x.week))].sort().reverse();
+  const set = async (field, v, label) => { try { await ctx.store.saveProject({ id: project.id, [field]: v }); ctx.say(`${label} saved`); } catch (e) { ctx.fail(explain(e)); } };
   const archive = async () => { try { await ctx.store.saveProject({ id: project.id, archived: !project.archived }); onClose(); } catch (e) { ctx.fail(explain(e)); } };
   return (
     <Sheet title={project.name} onClose={onClose}>
       {edit ? <ProjectForm project={project} ctx={ctx} onClose={() => setEdit(false)} /> : (
         <>
-          <p class="context">{[typeLabel(typeOf(project)), project.category].filter(Boolean).join(', ')}</p>
+          <div class="pair">{LISTS.map(([field, list, label, show]) => <Choice key={field} id={`q-${field}`} label={label} value={project[field] || ''} options={optionsFor(ctx, field, list)} show={show} onPick={(v) => set(field, v, label)} />)}</div>
           <p class="prose">{project.background || 'No background recorded.'}</p>
           <div class="actions">
             <button type="button" onClick={() => setEdit(true)}>Edit details</button>
@@ -274,7 +306,7 @@ function Row({ p, entry, steps, ctx }) {
     <article class="row">
       <button type="button" class="proj" onClick={() => open({ kind: 'project', id: p.id })}>
         <span class="no">{p.no}</span>
-        <span><strong>{p.name}</strong>{p.category && <span class="kind">{p.category}</span>}</span>
+        <span><strong>{p.name}</strong><span class={p.category && p.type ? 'kind' : 'kind unset'}>{p.category || (p.type ? 'Add category' : 'Add type and category')}</span></span>
       </button>
       <div class="cell-status"><span class={`status ${tone}`}>{label}</span></div>
       <section>
@@ -315,6 +347,7 @@ function WeekView({ ctx, updates, tasks }) {
   const { projects, members, me, week, carry } = ctx;
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
+  const [cat, setCat] = useState('');
   const [pic, setPic] = useState('');
   const [show, setShow] = useState('');
   const up = useMemo(() => progressInWeek(updates || [], week, carry), [updates, week, carry]);
@@ -338,6 +371,7 @@ function WeekView({ ctx, updates, tasks }) {
     const u = up.get(p.id)?.progress;
     const pending = steps.filter((t) => !t.done && !t.superseded);
     if (type && typeOf(p) !== type) return false;
+    if (cat && (cat === '-' ? p.category : p.category !== cat)) return false;
     if (pic && !steps.some((t) => t.pics.includes(pic))) return false;
     if (show === 'missing' && own(p)) return false;
     if (show === 'untagged' && !pending.some((t) => !t.pics.length)) return false;
@@ -372,6 +406,9 @@ function WeekView({ ctx, updates, tasks }) {
         <input id="q" type="search" placeholder="Search projects and steps" aria-label="Search projects and steps" value={q} onInput={(e) => setQ(e.target.value)} />
         <select id="f-type" aria-label="Project type" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">All types</option>{[...new Set(projects.map(typeOf))].sort().map((t) => <option value={t}>{typeLabel(t)}</option>)}
+        </select>
+        <select id="f-cat" aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value)}>
+          <option value="">All categories</option>{optionsFor(ctx, 'category', 'categories').map((c) => <option value={c}>{c}</option>)}<option value="-">No category</option>
         </select>
         <select id="f-show" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}>
           <option value="">All projects</option><option value="missing">Awaiting update</option><option value="untagged">Steps without PIC</option><option value="late">Overdue steps</option><option value="archived">Archived</option>
@@ -444,6 +481,29 @@ function MemberSheet({ member, email, ctx, onClose }) {
   );
 }
 
+function ListEditor({ ctx, field, list, label, show }) {
+  const [text, setText] = useState('');
+  const options = optionsFor(ctx, field, list);
+  const save = (next, said) => ctx.store.saveSettings({ [list]: next }).then(() => ctx.say(said), (e) => ctx.fail(explain(e)));
+  const add = (e) => {
+    e.preventDefault();
+    const clean = text.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    if (options.some((o) => o.toLowerCase() === clean.toLowerCase())) { ctx.fail(`${clean} is already on the list.`); return; }
+    save([...(ctx.settings[list] || []), clean], `${clean} added`); setText('');
+  };
+  return (
+    <section class="list-editor">
+      <h3>{list === 'types' ? 'Project types' : 'Categories'}</h3>
+      <ul>{options.map((o) => {
+        const n = ctx.projects.filter((p) => p[field] === o).length;
+        return <li key={o}><span>{show(o)}</span>{n ? <span class="count">{n} {n === 1 ? 'project' : 'projects'}</span> : <button type="button" class="add" aria-label={`Remove ${show(o)}`} onClick={() => save(ctx.settings[list].filter((x) => x !== o), `${show(o)} removed`)}>Remove</button>}</li>;
+      })}</ul>
+      <form class="adder" onSubmit={add}><input id={`new-${field}`} maxLength="60" aria-label={`New ${label.toLowerCase()}`} placeholder={`New ${label.toLowerCase()}`} value={text} onInput={(e) => setText(e.target.value)} /><button class="primary">Add</button></form>
+    </section>
+  );
+}
+
 function Team({ ctx }) {
   const { store, members, access, closeOffset } = ctx;
   const mailOf = (id) => access.find((a) => a.memberId === id)?.id;
@@ -461,6 +521,7 @@ function Team({ ctx }) {
           </button></li>
         ))}
       </ul>
+      <div class="lists">{LISTS.map(([field, list, label, show]) => <ListEditor key={field} ctx={ctx} field={field} list={list} label={label} show={show} />)}</div>
       <h3>Reporting week</h3>
       <label for="close">Starts on Monday and closes on</label>
       <select id="close" value={closeOffset} onChange={(e) => store.saveSettings({ closeOffset: Number(e.target.value) }).catch((x) => ctx.fail(explain(x)))}>
@@ -509,7 +570,7 @@ function Workspace({ store, me }) {
   const projects = useMemo(() => [...(projectList || [])].sort((a, b) => a.no - b.no), [projectList]);
   if (!projectList || !memberList) return <Shell><p class="empty">{error || 'Loading the tracker'}</p></Shell>;
 
-  const ctx = { store, me, members, projects, access, week, today, closeOffset, carry, updates: updates || [], open: setSheet, pick, say, fail };
+  const ctx = { store, me, members, projects, access, week, today, closeOffset, carry, settings, updates: updates || [], open: setSheet, pick, say, fail };
   const mine = (tasks || []).filter((t) => !t.done && !t.superseded && t.pics.includes(me.id)).length;
   const close = () => setSheet(null);
   const picked = picking && (tasks || []).find((t) => t.id === picking.id);
@@ -528,7 +589,7 @@ function Workspace({ store, me }) {
         <div class="banner"><span>Design preview. Changes reset when the page reloads.</span>
           <label>See the login of <select id="view-as" value={me.id} onChange={(e) => store.viewAs(e.target.value)}>{store.people.map((m) => <option value={m.id}>{m.name}</option>)}</select></label></div>
       )}
-      <main class={tab}>
+      <main>
         {tab === 'week' && (
           <>
             <div class="weekbar">

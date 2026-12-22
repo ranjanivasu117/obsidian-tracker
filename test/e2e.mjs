@@ -132,10 +132,24 @@ try {
   await ben.getByText('Weekly history').waitFor();
   assert.equal(await ben.getByRole('button', { name: 'Archive project' }).count(), 0);
   if (shots) await ben.screenshot({ path: `${shots}/phone-project.png` });
+  await ben.selectOption('#q-category', '+');
+  await ben.fill('#q-category', 'Pilot scheme');
+  await ben.getByRole('button', { name: 'Add', exact: true }).click();
+  await row(ada).locator('.kind', { hasText: 'Pilot scheme' }).waitFor(); step('member adds a new category from a phone');
   await ben.getByRole('button', { name: 'Close', exact: true }).click();
+  await ben.selectOption('#f-cat', 'Pilot scheme');
+  assert.equal(await ben.locator('.row').count(), 1);
+  await ben.selectOption('#f-cat', '');
   for (const p of [ada, ben]) assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
 
   await ada.getByRole('button', { name: 'Team', exact: true }).click();
+  await ada.fill('#new-type', 'EPCC');
+  await ada.locator('.list-editor').first().getByRole('button', { name: 'Add' }).click();
+  await ada.locator('.list-editor li', { hasText: 'EPCC' }).waitFor();
+  await ben.locator('.proj').first().click();
+  await ben.selectOption('#q-type', 'EPCC');
+  await ada.locator('.list-editor li', { hasText: /EPCC1 project/ }).waitFor(); step('admin adds a type and a member uses it');
+  await ben.getByRole('button', { name: 'Close', exact: true }).click();
   await ada.locator('.team button', { hasText: name }).click();
   await ada.locator('dialog .check input').click();
   await ada.getByRole('button', { name: 'Save' }).click();

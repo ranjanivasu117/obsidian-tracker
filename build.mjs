@@ -18,7 +18,7 @@ if (!previewSeed) {
   await writeFile(process.argv[3], `<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Obsidian tracker preview</title>
-<meta name="claude:search" content="A weekly project tracker for a small team. People move between weeks, record progress per project, tag a person in charge on each next step and see their own actions. Navy and white corporate layout, cards on phones, table on desktop. Design preview: edits are not saved.">
+<meta name="claude:search" content="A weekly project tracker for a small team. People move between weeks, record progress per project, tag a person in charge on each next step and see their own actions. Black, navy, blue and yellow corporate layout, cards on phones, table on desktop. Design preview: edits are not saved.">
 <style>${css}</style></head><body><div id="app"></div>
 <script type="application/json" id="seed-data">${seed}</script><script>${js}</script></body></html>`);
 }

@@ -10,7 +10,7 @@ export function saveFile(blob, name) {
 
 // Same column order as the original master list.
 export async function exportExcel({ projects, up, byProject, members, label, week }) {
-  const head = (value) => ({ value, fontWeight: 'bold', backgroundColor: '#0a2a5e', textColor: '#ffffff', wrap: true, alignVertical: 'top' });
+  const head = (value) => ({ value, fontWeight: 'bold', backgroundColor: '#161616', textColor: '#ffffff', wrap: true, alignVertical: 'top' });
   const cell = (value) => (value ? { value: String(value), type: String, wrap: true, alignVertical: 'top' } : null);
   const step = (t, i) => {
     const who = t.pics.map((id) => members.get(id)?.name).filter(Boolean).join(', ');

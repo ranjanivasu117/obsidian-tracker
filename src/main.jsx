@@ -45,7 +45,7 @@ function Form({ onSave, saveLabel = 'Save', extra, children }) {
   );
 }
 
-const Mark = () => <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4 56 23 48 56 17 60 7 29z" fill="#3f7fe8" /><path d="M32 4 56 23 29 32z" fill="#dce9ff" /><path d="M29 32 48 56 17 60z" fill="#1b4fae" /></svg>;
+const Mark = () => <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4 56 23 48 56 17 60 7 29z" fill="#7d9ab2" /><path d="M32 4 56 23 29 32z" fill="#ffd633" /><path d="M29 32 48 56 17 60z" fill="#cad8e5" /></svg>;
 const Pic = ({ m }) => <span class="pic"><b aria-hidden="true">{initials(m.name)}</b>{m.name.split(' ')[0]}</span>;
 
 function Step({ t, ctx, showProject }) {

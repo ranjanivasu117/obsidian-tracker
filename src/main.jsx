@@ -54,9 +54,10 @@ function Step({ t, ctx, showProject }) {
   const toggle = async () => {
     const done = !t.done;
     const now = mondayOf(today);
+    // Shown at once, so Undo always belongs to the latest tick.
+    ctx.say(done ? 'Step marked done' : 'Step reopened', () => store.saveTask({ id: t.id, done: t.done, closedWeek: t.closedWeek }));
     try {
       await store.saveTask({ id: t.id, done, closedWeek: done ? (now > t.week ? now : t.week) : OPEN });
-      ctx.say(done ? 'Step marked done' : 'Step reopened', () => store.saveTask({ id: t.id, done: t.done, closedWeek: t.closedWeek }));
     } catch (e) { fail(explain(e)); }
   };
   const edit = () => open({ kind: 'task', task: t });

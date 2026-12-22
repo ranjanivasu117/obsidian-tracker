@@ -37,7 +37,11 @@ service cloud.firestore {
     match /updates/{id} {
       allow read: if member();
       allow create, update: if member() && signed() && text('progress', 8000)
+        && request.resource.data.closedWeek is string
         && id == request.resource.data.projectId + '_' + request.resource.data.week;
+      // A newer entry ends the run of the one before it, without changing who wrote it.
+      allow update: if member() && request.resource.data.closedWeek is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closedWeek']);
       allow delete: if admin();
     }
     match /tasks/{id} {

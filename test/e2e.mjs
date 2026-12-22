@@ -56,7 +56,9 @@ try {
   await ada.getByRole('button', { name: 'Save' }).click();
   await ada.getByText('ben@test.com').waitFor();
   await ben.getByRole('button', { name: 'Try again' }).click();
-  await ben.getByText('projects updated').waitFor(); step('admin grants access by email');
+  await ben.getByRole('heading', { name: 'Assigned to me' }).waitFor(); step('admin grants access by email; member lands on own actions');
+  await ben.getByRole('button', { name: 'Week', exact: true }).click();
+  await ben.getByText('projects updated').waitFor();
   assert.equal(await ben.getByRole('button', { name: 'Team', exact: true }).count(), 0);
 
   await ada.getByRole('button', { name: 'Week', exact: true }).click();
@@ -87,10 +89,36 @@ try {
   await ben.getByRole('heading', { name: /Done this week/ }).waitFor();
   await row(ada).locator('.step.done', { hasText: 'Call the partner' }).waitFor(); step('done state syncs');
 
+  await ben.getByRole('checkbox', { name: /Call the partner/ }).click();
+  await ben.getByRole('heading', { name: /Overdue/ }).waitFor();
+  await ben.getByRole('checkbox', { name: /Call the partner/ }).click();
+  await ben.locator('.toast', { hasText: 'Step marked done' }).waitFor();
+  await ben.getByRole('button', { name: 'Undo' }).click();
+  await ben.getByRole('heading', { name: /Overdue/ }).waitFor(); step('undo');
+  await ben.getByRole('checkbox', { name: /Call the partner/ }).click();
+  await row(ada).locator('.step.done', { hasText: 'Call the partner' }).waitFor();
+  await row(ada).locator('.who', { hasText: 'Tag PIC' }).first().click();
+  await ada.getByRole('menuitemcheckbox', { name }).click();
+  await ada.getByRole('menuitem', { name: 'Done' }).click();
+  await ben.locator('.cards .step').nth(1).waitFor(); step('PIC tagged in place');
+
   await ada.getByRole('button', { name: 'Next week' }).click();
   await ada.locator('.weekbar', { hasText: 'Upcoming' }).waitFor();
   await ada.locator('.step').first().waitFor();
   assert.equal(await ada.locator('.step.done').count(), 0); step('open steps carry forward, done ones stay behind');
+  await row(ada).locator('.status', { hasText: 'Carried over' }).waitFor();
+  await row(ada).locator('.progress', { hasText: 'Admin draft' }).waitFor(); step('unresolved progress moves to next week');
+  await ada.getByRole('button', { name: 'Team', exact: true }).click();
+  await ada.locator('#carry').click();
+  await ada.getByRole('button', { name: 'Week', exact: true }).click();
+  await row(ada).getByText('Add progress').waitFor(); step('automatic move can be switched off');
+  await ada.getByRole('button', { name: 'Team', exact: true }).click();
+  await ada.locator('#carry').click();
+  await ada.getByRole('button', { name: 'Week', exact: true }).click();
+  await row(ada).getByRole('button', { name: 'Mark resolved' }).click();
+  await row(ada).locator('.status', { hasText: 'Resolved' }).waitFor();
+  await ada.getByRole('button', { name: 'Next week' }).click();
+  await row(ada).getByText('Add progress').waitFor(); step('resolved progress stops moving');
   await ada.getByRole('button', { name: 'Go to this week' }).click();
   await row(ada).locator('.progress', { hasText: 'Admin draft' }).waitFor();
 
@@ -108,7 +136,7 @@ try {
 
   await ada.getByRole('button', { name: 'Team', exact: true }).click();
   await ada.locator('.team button', { hasText: name }).click();
-  await ada.locator('.check input').click();
+  await ada.locator('dialog .check input').click();
   await ada.getByRole('button', { name: 'Save' }).click();
   await ada.getByText('Access removed').waitFor();
   await ben.reload();

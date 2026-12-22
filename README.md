@@ -20,7 +20,8 @@ A weekly project tracker for a small team. Each person signs in with their own e
 ## How the week works
 
 - A week starts on Monday, Malaysia time. The closing day is set in *Team*.
-- Next steps stay open and carry into each new week until someone ticks them done.
+- Unresolved progress and open next steps move into each new week until resolved or ticked done. An admin can switch this off in *Team*.
+- Members land on the steps assigned to them after signing in.
 - If two people edit the same progress entry, the second is shown the first's text and can combine both.
 
 ## Access

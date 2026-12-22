@@ -1,5 +1,5 @@
 // In-memory store for the preview build. Same interface as the live store; nothing is saved.
-import { OPEN } from './weeks.js';
+import { OPEN, addDays } from './weeks.js';
 import { Conflict } from './store-firebase.js';
 
 export function previewStore(seed) {
@@ -7,13 +7,14 @@ export function previewStore(seed) {
   db.access = [];
   const subs = new Set();
   const settingsSubs = new Set();
+  let session;
   let n = 0;
   const id = () => `new${++n}`;
-  const me = seed.members.find((m) => m.role === 'admin').id;
+  let me = seed.members.find((m) => m.role === 'admin').id;
   const by = () => ({ updatedBy: me, updatedAt: Date.now() });
   const pick = {
     members: () => db.members, projects: () => db.projects, access: () => db.access,
-    updates: (w) => db.updates.filter((u) => u.week === w),
+    updates: (w) => db.updates.filter((u) => u.closedWeek >= w),
     tasks: (w) => db.tasks.filter((t) => t.closedWeek >= w),
     projectUpdates: (p) => db.updates.filter((u) => u.projectId === p),
     projectTasks: (p) => db.tasks.filter((t) => t.projectId === p),
@@ -26,7 +27,13 @@ export function previewStore(seed) {
   };
   return {
     live: false,
-    onSession(cb) { cb({ state: 'ready', me: { id: me, admin: true, email: '' } }); return () => {}; },
+    people: db.members,
+    onSession(cb) {
+      session = cb;
+      cb({ state: 'ready', me: { id: me, admin: db.members.find((m) => m.id === me).role === 'admin', email: '' } });
+      return () => {};
+    },
+    viewAs(id) { me = id; this.onSession(session); },
     signOut() {},
     listen(kind, arg, cb) {
       const f = () => cb(pick[kind](arg));
@@ -34,10 +41,11 @@ export function previewStore(seed) {
       return () => subs.delete(f);
     },
     listenSettings(cb) { const f = () => cb(db.settings); settingsSubs.add(f); f(); return () => settingsSubs.delete(f); },
-    async saveProgress(projectId, week, progress, base) {
+    async saveProgress({ projectId, week, progress, resolved, closedWeek }, base, prior) {
       const cur = db.updates.find((u) => u.projectId === projectId && u.week === week);
       if (cur && (cur.updatedAt || 0) !== base) throw new Conflict(cur.progress);
-      put('updates', { id: `${projectId}_${week}`, projectId, week, progress, ...by() });
+      if (prior) put('updates', { id: prior.id, closedWeek: addDays(week, -7) });
+      put('updates', { id: `${projectId}_${week}`, projectId, week, progress, resolved, closedWeek, ...by() });
     },
     async saveTask(t) { put('tasks', t.id ? { ...t, ...by() } : { done: false, superseded: false, closedWeek: OPEN, ...t, id: id(), ...by() }); },
     async deleteTask(x) { db.tasks = db.tasks.filter((t) => t.id !== x); emit(); },

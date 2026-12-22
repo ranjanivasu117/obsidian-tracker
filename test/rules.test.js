@@ -5,7 +5,7 @@ import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, serverT
 
 let env;
 const as = (email, verified = true) => env.authenticatedContext(email, { email, email_verified: verified }).firestore();
-const upd = (by, extra = {}) => ({ projectId: 'p1', week: '2026-12-21', progress: 'x', updatedBy: by, updatedAt: serverTimestamp(), ...extra });
+const upd = (by, extra = {}) => ({ projectId: 'p1', week: '2026-12-21', progress: 'x', resolved: false, closedWeek: '9999-12-31', updatedBy: by, updatedAt: serverTimestamp(), ...extra });
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -39,6 +39,12 @@ test('members edit content under their own name only', async () => {
   await assertFails(setDoc(doc(db, 'updates/p1_2026-12-21'), upd('ben', { updatedAt: new Date(0) })));
   await assertSucceeds(updateDoc(doc(db, 'tasks/t1'), { pics: ['ben'], updatedBy: 'ben', updatedAt: serverTimestamp() }));
   await assertSucceeds(updateDoc(doc(db, 'projects/p1'), { background: 'b', updatedBy: 'ben', updatedAt: serverTimestamp() }));
+});
+test('members may end the run of a colleague entry but not rewrite it', async () => {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'updates/p1_2026-12-14'), { ...upd('adm'), week: '2026-12-14' }));
+  const db = as('ben@test.com');
+  await assertSucceeds(updateDoc(doc(db, 'updates/p1_2026-12-14'), { closedWeek: '2026-12-14' }));
+  await assertFails(updateDoc(doc(db, 'updates/p1_2026-12-14'), { closedWeek: '2026-12-14', progress: 'changed' }));
 });
 test('members cannot administer', async () => {
   const db = as('ben@test.com');

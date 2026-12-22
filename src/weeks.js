@@ -17,5 +17,28 @@ export const CLOSE_DAYS = [
 ];
 export const stamp = (ms) =>
   ms ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ms)) : '';
-// Open steps carry forward each week until they are done.
-export const tasksInWeek = (tasks, week) => tasks.filter((t) => t.week <= week && t.closedWeek >= week);
+// Open steps carry forward each week until they are done, unless carrying is switched off.
+export const tasksInWeek = (tasks, week, carry = true) => tasks.filter((t) => (carry ? t.week <= week : t.week === week) && t.closedWeek >= week);
+
+// The latest unresolved entry before this week, if it is still running.
+export const priorEntry = (updates, projectId, week) =>
+  updates.filter((u) => u.projectId === projectId && u.week < week && u.progress && !u.resolved && u.closedWeek >= week)
+    .sort((a, b) => b.week.localeCompare(a.week))[0];
+
+// One entry per project: this week's own, otherwise the unresolved one carried in.
+export function progressInWeek(updates, week, carry = true) {
+  const out = new Map();
+  for (const id of new Set(updates.map((u) => u.projectId))) {
+    const own = updates.find((u) => u.projectId === id && u.week === week && u.progress);
+    const prior = !own && carry && priorEntry(updates, id, week);
+    if (own) out.set(id, own); else if (prior) out.set(id, { ...prior, carried: true });
+  }
+  return out;
+}
+
+// An entry runs until it is resolved or a later entry replaces it.
+export function lastWeekOf(updates, projectId, week, text, resolved) {
+  if (resolved || !text) return week;
+  const later = updates.filter((u) => u.projectId === projectId && u.week > week).map((u) => u.week).sort()[0];
+  return later ? addDays(later, -7) : OPEN;
+}

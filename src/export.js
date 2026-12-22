@@ -17,9 +17,10 @@ export async function exportExcel({ projects, up, byProject, members, label, wee
     const notes = [who && `PIC: ${who}`, t.due && `Due: ${t.due}`, t.done && 'Done'].filter(Boolean).join('; ');
     return `${i + 1}. ${t.text}${notes ? ` [${notes}]` : ''}`;
   };
+  const entry = (u) => u && `${u.carried ? `[Carried over from week of ${u.week}]\n` : ''}${u.progress}${u.resolved ? '\n[Resolved]' : ''}`;
   const data = [
     ['No.', 'Project type', 'Project name or partnership', 'Category', 'Previous discussion', `Progress, ${label}`, 'Next steps'].map(head),
-    ...projects.map((p) => [{ value: p.no, type: Number, alignVertical: 'top' }, cell(p.type), cell(p.name), cell(p.category), cell(p.background), cell(up.get(p.id)?.progress), cell((byProject.get(p.id) || []).map(step).join('\n'))]),
+    ...projects.map((p) => [{ value: p.no, type: Number, alignVertical: 'top' }, cell(p.type), cell(p.name), cell(p.category), cell(p.background), cell(entry(up.get(p.id))), cell((byProject.get(p.id) || []).map(step).join('\n'))]),
   ];
   const file = await writeExcelFile(data, { sheet: `Week ${week}`, columns: [6, 18, 28, 16, 45, 50, 60].map((width) => ({ width })), stickyRowsCount: 1 });
   saveFile(await file.toBlob(), `Obsidian weekly tracker ${week}.xlsx`);

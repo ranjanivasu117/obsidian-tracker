@@ -7,7 +7,7 @@ import {
   getFirestore, connectFirestoreEmulator, collection, doc, getDoc, getDocs, onSnapshot, query, where,
   setDoc, updateDoc, deleteDoc, runTransaction, serverTimestamp, writeBatch, deleteField,
 } from 'firebase/firestore';
-import { OPEN } from './weeks.js';
+import { OPEN, addDays } from './weeks.js';
 
 export class Conflict extends Error {}
 const ms = (t) => (t && t.toMillis ? t.toMillis() : t || 0);
@@ -50,7 +50,7 @@ export function firebaseStore(config, emulator) {
     members: () => collection(db, 'members'),
     projects: () => collection(db, 'projects'),
     access: () => collection(db, 'access'),
-    updates: (week) => query(collection(db, 'updates'), where('week', '==', week)),
+    updates: (week) => query(collection(db, 'updates'), where('closedWeek', '>=', week)),
     tasks: (week) => query(collection(db, 'tasks'), where('closedWeek', '>=', week)),
     projectUpdates: (id) => query(collection(db, 'updates'), where('projectId', '==', id)),
     projectTasks: (id) => query(collection(db, 'tasks'), where('projectId', '==', id)),
@@ -81,12 +81,13 @@ export function firebaseStore(config, emulator) {
     },
     listenSettings: (cb) => onSnapshot(doc(db, 'settings', 'app'), (d) => cb(d.data() || {}), () => {}),
 
-    async saveProgress(projectId, week, progress, baseUpdatedAt) {
+    async saveProgress({ projectId, week, progress, resolved, closedWeek }, baseUpdatedAt, prior) {
       const ref = doc(db, 'updates', `${projectId}_${week}`);
       await runTransaction(db, async (tx) => {
         const cur = await tx.get(ref);
         if (cur.exists() && ms(cur.data().updatedAt) !== baseUpdatedAt) throw new Conflict(cur.data().progress);
-        tx.set(ref, { projectId, week, progress, ...by() });
+        tx.set(ref, { projectId, week, progress, resolved, closedWeek, ...by() });
+        if (prior) tx.update(doc(db, 'updates', prior.id), { closedWeek: addDays(week, -7) });
       });
     },
     async saveTask(t) {

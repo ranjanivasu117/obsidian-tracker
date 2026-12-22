@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { OPEN, CLOSE_DAYS, addDays, fmt, mondayOf, stamp, tasksInWeek, todayMY, weekLabel } from './weeks.js';
+import { OPEN, CLOSE_DAYS, addDays, fmt, lastWeekOf, mondayOf, priorEntry, progressInWeek, stamp, tasksInWeek, todayMY, weekLabel } from './weeks.js';
 import { Conflict, explain } from './store-firebase.js';
 import { exportExcel, saveFile } from './export.js';
 
@@ -45,6 +45,7 @@ function Form({ onSave, saveLabel = 'Save', extra, children }) {
   );
 }
 
+const Mark = () => <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4 56 23 48 56 17 60 7 29z" fill="#3f7fe8" /><path d="M32 4 56 23 29 32z" fill="#dce9ff" /><path d="M29 32 48 56 17 60z" fill="#1b4fae" /></svg>;
 const Pic = ({ m }) => <span class="pic"><b aria-hidden="true">{initials(m.name)}</b>{m.name.split(' ')[0]}</span>;
 
 function Step({ t, ctx, showProject }) {
@@ -53,23 +54,29 @@ function Step({ t, ctx, showProject }) {
   const toggle = async () => {
     const done = !t.done;
     const now = mondayOf(today);
-    try { await store.saveTask({ id: t.id, done, closedWeek: done ? (now > t.week ? now : t.week) : OPEN }); } catch (e) { fail(explain(e)); }
+    try {
+      await store.saveTask({ id: t.id, done, closedWeek: done ? (now > t.week ? now : t.week) : OPEN });
+      ctx.say(done ? 'Step marked done' : 'Step reopened', () => store.saveTask({ id: t.id, done: t.done, closedWeek: t.closedWeek }));
+    } catch (e) { fail(explain(e)); }
   };
+  const edit = () => open({ kind: 'task', task: t });
+  // Inside a dialog the full form opens; on the board the person in charge is picked in place.
+  const tag = (e) => (ctx.inSheet || t.superseded ? edit() : ctx.pick({ id: t.id, rect: e.currentTarget.getBoundingClientRect() }));
   return (
     <li class={t.done ? 'step done' : 'step'}>
       <input type="checkbox" id={`t-${t.id}`} checked={t.done} disabled={t.superseded} onChange={toggle} aria-label={`Mark done: ${t.text}`} />
-      <button type="button" class="step-body" onClick={() => open({ kind: 'task', task: t })}>
-        <span class="step-main">
+      <div class="step-body">
+        <button type="button" class="step-main" onClick={edit}>
           {showProject && <strong>{showProject}</strong>}
           <span class="step-text">{t.text}</span>
           {t.week < week && !t.done && !t.superseded && <span class="since">Open since {fmt(t.week)}</span>}
-        </span>
-        <span class="who">
+        </button>
+        <button type="button" class="who" onClick={tag} aria-label={t.pics.length ? 'Change person in charge' : 'Tag person in charge'}>
           {t.pics.map((id) => members.get(id)).filter(Boolean).map((m) => <Pic key={m.id} m={m} />)}
           {!t.pics.length && !t.done && !t.superseded && <span class="tag-pic">Tag PIC</span>}
-        </span>
+        </button>
         <span class={late ? 'due late' : 'due'}>{t.due ? `${late ? 'Overdue ' : ''}${fmt(t.due)}` : ''}</span>
-      </button>
+      </div>
     </li>
   );
 }
@@ -117,25 +124,34 @@ function TaskSheet({ task, ctx, onClose }) {
   );
 }
 
-function ProgressSheet({ project, update, week, ctx, onClose }) {
-  const [text, setText] = useState(update?.progress || '');
-  const base = useRef(update?.updatedAt || 0);
+function saveEntry(ctx, projectId, text, resolved, base) {
+  const { store, updates, week } = ctx;
+  return store.saveProgress({ projectId, week, progress: text, resolved: Boolean(resolved && text), closedWeek: lastWeekOf(updates, projectId, week, text, resolved) }, base, priorEntry(updates, projectId, week));
+}
+
+function ProgressSheet({ project, ctx, onClose }) {
+  const { week, updates } = ctx;
+  const own = updates.find((u) => u.projectId === project.id && u.week === week);
+  const prior = priorEntry(updates, project.id, week);
+  const [text, setText] = useState(own?.progress || (ctx.carry && prior?.progress) || '');
+  const [resolved, setResolved] = useState(Boolean(own?.resolved));
+  const base = useRef(own?.updatedAt || 0);
   const [theirs, setTheirs] = useState(null);
   const save = async () => {
-    try { await ctx.store.saveProgress(project.id, week, text.trim(), base.current); onClose(); } catch (e) {
+    try { await saveEntry(ctx, project.id, text.trim(), resolved, base.current); ctx.say('Progress saved'); onClose(); } catch (e) {
       if (!(e instanceof Conflict)) throw e;
       setTheirs(e.message);
     }
   };
   // The latest saved version arrives through the live listener; adopting it lets the next save go through.
-  const accept = (next) => { base.current = update?.updatedAt || 0; setText(next); setTheirs(null); };
+  const accept = (next) => { base.current = own?.updatedAt || 0; setText(next); setTheirs(null); };
   return (
     <Sheet title="Progress this week" onClose={onClose}>
       <p class="context">{project.name}, {weekLabel(week, ctx.closeOffset)}</p>
       <Form onSave={save}>
         {theirs !== null && (
           <div class="conflict" role="alert">
-            <p><strong>{ctx.members.get(update?.updatedBy)?.name || 'A colleague'} updated this while you were writing.</strong></p>
+            <p><strong>{ctx.members.get(own?.updatedBy)?.name || 'A colleague'} updated this while you were writing.</strong></p>
             <blockquote>{theirs || 'The entry was cleared.'}</blockquote>
             <div class="actions">
               <button type="button" onClick={() => accept(theirs ? `${theirs}\n\n${text}` : text)}>Combine both</button>
@@ -144,9 +160,38 @@ function ProgressSheet({ project, update, week, ctx, onClose }) {
           </div>
         )}
         <label for="progress-text">Progress</label>
+        {!own?.progress && ctx.carry && prior && <p class="hint">Carried over from the week of {fmt(prior.week)}. Edit and save to record it for this week.</p>}
         <textarea id="progress-text" rows="9" maxLength="8000" value={text} onInput={(e) => setText(e.target.value)} />
+        <label class="check"><input id="resolved" type="checkbox" checked={resolved} onChange={(e) => setResolved(e.target.checked)} /><span>Resolved. Do not move this to next week.</span></label>
       </Form>
     </Sheet>
+  );
+}
+
+// Tagging in place: each tick saves at once.
+function PicMenu({ task, rect, ctx, onClose }) {
+  const ref = useRef();
+  useEffect(() => {
+    const out = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+    const key = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('pointerdown', out);
+    document.addEventListener('keydown', key);
+    addEventListener('resize', onClose);
+    ref.current.querySelector('button').focus({ preventScroll: true });
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key); removeEventListener('resize', onClose); };
+  }, []);
+  const people = [...ctx.members.values()].filter((m) => m.active || task.pics.includes(m.id));
+  const height = people.length * 44 + 58;
+  const top = rect.bottom + 6 + height > innerHeight - 70 ? Math.max(8, rect.top - height - 6) : rect.bottom + 6;
+  const toggle = async (id) => {
+    const pics = task.pics.includes(id) ? task.pics.filter((x) => x !== id) : [...task.pics, id];
+    try { await ctx.store.saveTask({ id: task.id, pics }); } catch (e) { ctx.fail(explain(e)); }
+  };
+  return (
+    <div ref={ref} class="menu" role="menu" aria-label="Person in charge" style={{ top: `${top}px`, left: `${Math.max(8, Math.min(rect.left, innerWidth - 248))}px` }}>
+      {people.map((m) => <button type="button" role="menuitemcheckbox" aria-checked={task.pics.includes(m.id)} key={m.id} onClick={() => toggle(m.id)}><Pic m={m} /></button>)}
+      <button type="button" role="menuitem" class="menu-done" onClick={onClose}>Done</button>
+    </div>
   );
 }
 
@@ -199,7 +244,8 @@ function ProjectSheet({ project, ctx, onClose }) {
               <section class="hist" key={w}>
                 <h4>{weekLabel(w, ctx.closeOffset)}</h4>
                 {u?.progress && <p class="prose">{u.progress}</p>}
-                {ts.length > 0 && <ul class="steps">{ts.map((t) => <Step key={t.id} t={t} ctx={{ ...ctx, week: w }} />)}</ul>}
+                {u?.resolved && <span class="status done">Resolved</span>}
+                {ts.length > 0 && <ul class="steps">{ts.map((t) => <Step key={t.id} t={t} ctx={{ ...ctx, week: w, inSheet: true }} />)}</ul>}
               </section>
             );
           })}
@@ -210,54 +256,78 @@ function ProjectSheet({ project, ctx, onClose }) {
 }
 
 const STEPS_SHOWN = 3;
-function Row({ p, update, steps, ctx }) {
-  const { open, week, members } = ctx;
-  const detail = () => open({ kind: 'project', id: p.id });
-  const done = Boolean(update?.progress);
+const STATUS = { updated: ['Updated', 'ok'], resolved: ['Resolved', 'done'], carried: ['Carried over', 'carry'], waiting: ['Awaiting', 'wait'] };
+const statusOf = (e) => (!e ? 'waiting' : e.carried ? 'carried' : e.resolved ? 'resolved' : 'updated');
+
+function Row({ p, entry, steps, ctx }) {
+  const { open, members, week, updates } = ctx;
+  const [all, setAll] = useState(false);
+  const [label, tone] = STATUS[statusOf(entry)];
   const more = steps.length - STEPS_SHOWN;
+  const resolve = async () => {
+    const own = updates.find((u) => u.projectId === p.id && u.week === week);
+    const next = !entry.resolved;
+    try { await saveEntry(ctx, p.id, entry.progress, next, own?.updatedAt || 0); ctx.say(next ? 'Progress resolved' : 'Progress reopened'); } catch (e) { ctx.fail(e instanceof Conflict ? 'A colleague just changed this entry. Check it and try again.' : explain(e)); }
+  };
   return (
     <article class="row">
-      <button type="button" class="proj" onClick={detail}>
+      <button type="button" class="proj" onClick={() => open({ kind: 'project', id: p.id })}>
         <span class="no">{p.no}</span>
         <span><strong>{p.name}</strong>{p.category && <span class="kind">{p.category}</span>}</span>
       </button>
-      <span class={done ? 'status ok' : 'status wait'}>{done ? 'Updated' : 'Awaiting'}</span>
+      <span class={`status ${tone}`}>{label}</span>
       <section>
         <h3 class="cell-h">Progress</h3>
-        <button type="button" class={done ? 'progress' : 'progress none'} onClick={() => open({ kind: 'progress', id: p.id })}>
-          <span>{update?.progress || 'Add progress'}</span>
+        <button type="button" class={entry ? 'progress' : 'progress none'} onClick={() => open({ kind: 'progress', id: p.id })}>
+          <span>{entry?.progress || 'Add progress'}</span>
         </button>
-        {done && update.updatedAt ? <p class="audit">{members.get(update.updatedBy)?.name}, {stamp(update.updatedAt)}</p> : null}
+        {entry && (
+          <div class="row-foot flush">
+            <button type="button" class="add" onClick={resolve}>{entry.resolved ? 'Reopen' : 'Mark resolved'}</button>
+            <span class="audit">{entry.carried ? `From week of ${fmt(entry.week)}` : entry.updatedAt ? `${members.get(entry.updatedBy)?.name.split(' ')[0]}, ${stamp(entry.updatedAt)}` : ''}</span>
+          </div>
+        )}
       </section>
       <section>
         <h3 class="cell-h">Next steps</h3>
-        <ul class="steps">{steps.slice(0, STEPS_SHOWN).map((t) => <Step key={t.id} t={t} ctx={ctx} />)}</ul>
+        <ul class="steps">{(all ? steps : steps.slice(0, STEPS_SHOWN)).map((t) => <Step key={t.id} t={t} ctx={ctx} />)}</ul>
         <div class="row-foot">
           <button type="button" class="add" onClick={() => open({ kind: 'task', task: { projectId: p.id, week } })}>Add next step</button>
-          {more > 0 && <button type="button" class="add" onClick={detail}>{more} more</button>}
+          {more > 0 && <button type="button" class="add" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${more} more`}</button>}
         </div>
       </section>
     </article>
   );
 }
 
+function Group({ name, count, waiting, children }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section class="group">
+      <h3><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><i aria-hidden="true" />{typeLabel(name)} <span>{count} {count === 1 ? 'project' : 'projects'}{waiting ? `, ${waiting} awaiting update` : ''}</span></button></h3>
+      {open && children}
+    </section>
+  );
+}
+
 function WeekView({ ctx, updates, tasks }) {
-  const { projects, members, me, week } = ctx;
+  const { projects, members, me, week, carry } = ctx;
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
   const [pic, setPic] = useState('');
   const [show, setShow] = useState('');
-  const up = useMemo(() => new Map((updates || []).map((u) => [u.projectId, u])), [updates]);
+  const up = useMemo(() => progressInWeek(updates || [], week, carry), [updates, week, carry]);
   const byProject = useMemo(() => {
     const m = new Map();
-    for (const t of tasksInWeek(tasks || [], week)) m.set(t.projectId, [...(m.get(t.projectId) || []), t]);
+    for (const t of tasksInWeek(tasks || [], week, carry)) m.set(t.projectId, [...(m.get(t.projectId) || []), t]);
     for (const l of m.values()) l.sort((a, b) => a.done - b.done || a.week.localeCompare(b.week) || a.order - b.order);
     return m;
-  }, [tasks, week]);
+  }, [tasks, week, carry]);
   if (!updates || !tasks) return <p class="empty">Loading the week</p>;
 
   const live = projects.filter((p) => !p.archived);
-  const updated = live.filter((p) => up.get(p.id)?.progress).length;
+  const own = (p) => up.has(p.id) && !up.get(p.id).carried;
+  const updated = live.filter(own).length;
   const open = live.flatMap((p) => (byProject.get(p.id) || []).filter((t) => !t.done && !t.superseded));
   const untagged = open.filter((t) => !t.pics.length).length;
   const isLate = (t) => t.due && t.due < ctx.today;
@@ -268,11 +338,13 @@ function WeekView({ ctx, updates, tasks }) {
     const pending = steps.filter((t) => !t.done && !t.superseded);
     if (type && typeOf(p) !== type) return false;
     if (pic && !steps.some((t) => t.pics.includes(pic))) return false;
-    if (show === 'missing' && u) return false;
+    if (show === 'missing' && own(p)) return false;
     if (show === 'untagged' && !pending.some((t) => !t.pics.length)) return false;
     if (show === 'late' && !pending.some(isLate)) return false;
     return !q || [p.name, p.background, p.type, p.category, u, ...steps.map((t) => t.text)].join(' ').toLowerCase().includes(q.toLowerCase());
   });
+  const people = [...members.values()].filter((m) => m.active).map((m) => [m, open.filter((t) => t.pics.includes(m.id)).length]);
+  const most = Math.max(1, ...people.map(([, n]) => n));
   const groups = [...new Set(rows.map(typeOf))].sort((a, b) => (a === TYPES_BLANK) - (b === TYPES_BLANK)).map((g) => [g, rows.filter((p) => typeOf(p) === g)]);
   const Stat = ({ id, n, label }) => (
     <button type="button" class={n ? `stat ${id}` : 'stat'} aria-pressed={show === id} onClick={() => setShow(show === id ? '' : id)}><b>{n}</b><span>{label}</span></button>
@@ -288,13 +360,17 @@ function WeekView({ ctx, updates, tasks }) {
         <Stat id="untagged" n={untagged} label="Steps without PIC" />
         <Stat id="late" n={late} label="Overdue steps" />
       </section>
+      <div class="load" role="group" aria-label="Filter by person in charge">
+        {people.map(([m, n]) => (
+          <button type="button" key={m.id} aria-pressed={pic === m.id} onClick={() => setPic(pic === m.id ? '' : m.id)}>
+            <Pic m={m} /><b>{n}</b><i role="presentation"><u style={{ width: `${(n / most) * 100}%` }} /></i>
+          </button>
+        ))}
+      </div>
       <div class="filters">
         <input id="q" type="search" placeholder="Search projects and steps" aria-label="Search projects and steps" value={q} onInput={(e) => setQ(e.target.value)} />
         <select id="f-type" aria-label="Project type" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">All types</option>{[...new Set(projects.map(typeOf))].sort().map((t) => <option value={t}>{typeLabel(t)}</option>)}
-        </select>
-        <select id="f-pic" aria-label="Person in charge" value={pic} onChange={(e) => setPic(e.target.value)}>
-          <option value="">Everyone</option>{[...members.values()].map((m) => <option value={m.id}>{m.name}{m.id === me.id ? ' (me)' : ''}</option>)}
         </select>
         <select id="f-show" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}>
           <option value="">All projects</option><option value="missing">Awaiting update</option><option value="untagged">Steps without PIC</option><option value="late">Overdue steps</option><option value="archived">Archived</option>
@@ -305,10 +381,9 @@ function WeekView({ ctx, updates, tasks }) {
       <div class="board">
         <div class="cols" aria-hidden="true"><span>Project</span><span>Status</span><span>Progress this week</span><span class="cols-step"><span>Next step</span><span>PIC</span><span>Due</span></span></div>
         {groups.map(([name, list]) => (
-          <section class="group" key={name}>
-            <h3>{typeLabel(name)} <span>{list.length}</span></h3>
-            {list.map((p) => <Row key={p.id} p={p} update={up.get(p.id)} steps={byProject.get(p.id) || []} ctx={ctx} />)}
-          </section>
+          <Group key={name} name={name} count={list.length} waiting={list.filter((p) => !own(p)).length}>
+            {list.map((p) => <Row key={p.id} p={p} entry={up.get(p.id)} steps={byProject.get(p.id) || []} ctx={ctx} />)}
+          </Group>
         ))}
         {!rows.length && <p class="empty">{projects.length ? 'No projects match these filters.' : 'No projects yet. Add the first one.'}</p>}
       </div>
@@ -330,7 +405,7 @@ function MyActions({ ctx, tasks }) {
   ];
   return (
     <div class="narrow">
-      <div class="title-row"><h2>{who === ctx.me.id ? 'My actions' : `Actions for ${ctx.members.get(who)?.name}`}</h2>
+      <div class="title-row"><div><h2>{who === ctx.me.id ? 'Assigned to me' : `Assigned to ${ctx.members.get(who)?.name}`}</h2><p class="context">{pending.length} open, {mine.length - pending.length} done this week</p></div>
         <select id="who" aria-label="Show actions for" value={who} onChange={(e) => setWho(e.target.value)}>{[...ctx.members.values()].map((m) => <option value={m.id}>{m.name}</option>)}</select>
       </div>
       {groups.map(([name, list]) => list.length > 0 && (
@@ -390,6 +465,8 @@ function Team({ ctx }) {
       <select id="close" value={closeOffset} onChange={(e) => store.saveSettings({ closeOffset: Number(e.target.value) }).catch((x) => ctx.fail(explain(x)))}>
         {CLOSE_DAYS.map(([v, l]) => <option value={v}>{l}</option>)}
       </select>
+      <label class="check switch-row"><input id="carry" type="checkbox" role="switch" checked={ctx.carry} onChange={(e) => store.saveSettings({ carry: e.target.checked }).catch((x) => ctx.fail(explain(x)))} />
+        <span><strong>Move unresolved items to the next week automatically</strong><br />Progress moves until it is marked resolved. Next steps move until they are ticked done. When this is off, items stay in the week they were raised, and open steps still show under each person's actions.</span></label>
       {store.live && <><h3>Backup</h3><p class="hint">Downloads all projects, weekly entries and next steps as one file.</p><button type="button" onClick={backup}>Download backup</button></>}
     </div>
   );
@@ -398,7 +475,10 @@ function Team({ ctx }) {
 function Workspace({ store, me }) {
   const [today, setToday] = useState(todayMY());
   const [week, setWeek] = useState(mondayOf(todayMY()));
-  const [tab, setTab] = useState('week');
+  const [tab, setTab] = useState(me.admin ? 'week' : 'mine');
+  const [picking, pick] = useState(null);
+  const [said, setSaid] = useState(null);
+  const say = (text, undo) => setSaid({ text, undo });
   const [sheet, setSheet] = useState(null);
   const [error, fail] = useState('');
   const [settings, setSettings] = useState({});
@@ -413,14 +493,25 @@ function Workspace({ store, me }) {
   useEffect(() => { const i = setInterval(() => setToday(todayMY()), 6e4); return () => clearInterval(i); }, []);
   useEffect(() => { if (error) { const i = setTimeout(() => fail(''), 8000); return () => clearTimeout(i); } }, [error]);
 
+  useEffect(() => { if (said) { const i = setTimeout(() => setSaid(null), 6000); return () => clearTimeout(i); } }, [said]);
+
+  // On phones the week strip scrolls sideways; keep the chosen week in view.
+  const strip = useRef();
+  useEffect(() => {
+    const el = strip.current; const cur = el?.querySelector('[aria-current]');
+    if (cur) el.scrollLeft = cur.offsetLeft - el.offsetLeft - (el.clientWidth - cur.offsetWidth) / 2;
+  }, [week, tab, Boolean(projectList && memberList)]);
+
   const closeOffset = settings.closeOffset ?? 4;
+  const carry = settings.carry ?? true;
   const members = useMemo(() => new Map([...(memberList || [])].sort((a, b) => (b.role === 'admin') - (a.role === 'admin') || a.name.localeCompare(b.name)).map((m) => [m.id, m])), [memberList]);
   const projects = useMemo(() => [...(projectList || [])].sort((a, b) => a.no - b.no), [projectList]);
   if (!projectList || !memberList) return <Shell><p class="empty">{error || 'Loading the tracker'}</p></Shell>;
 
-  const ctx = { store, me, members, projects, access, week, today, closeOffset, open: setSheet, fail };
+  const ctx = { store, me, members, projects, access, week, today, closeOffset, carry, updates: updates || [], open: setSheet, pick, say, fail };
   const mine = (tasks || []).filter((t) => !t.done && !t.superseded && t.pics.includes(me.id)).length;
   const close = () => setSheet(null);
+  const picked = picking && (tasks || []).find((t) => t.id === picking.id);
   const project = sheet?.id && projects.find((p) => p.id === sheet.id);
   const closes = addDays(week, closeOffset);
   const status = week > now ? 'Upcoming' : today > closes ? 'Closed' : today === closes ? 'Closes today' : 'Open';
@@ -428,11 +519,14 @@ function Workspace({ store, me }) {
   return (
     <>
       <header class="top">
-        <h1>Obsidian tracker</h1>
+        <h1><Mark />Obsidian Tracker</h1>
         <nav aria-label="Views">{tabs.map(([id, label, n]) => <button type="button" key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}{n ? <b>{n}</b> : null}</button>)}</nav>
         <div class="me"><span>{members.get(me.id)?.name}</span>{store.live && <button type="button" onClick={() => store.signOut()}>Sign out</button>}</div>
       </header>
-      {!store.live && <p class="banner">Design preview. Changes reset when the page reloads.</p>}
+      {!store.live && (
+        <div class="banner"><span>Design preview. Changes reset when the page reloads.</span>
+          <label>See the login of <select id="view-as" value={me.id} onChange={(e) => store.viewAs(e.target.value)}>{store.people.map((m) => <option value={m.id}>{m.name}</option>)}</select></label></div>
+      )}
       <main class={tab}>
         {tab === 'week' && (
           <>
@@ -441,6 +535,7 @@ function Workspace({ store, me }) {
               <div><h2>{weekLabel(week, closeOffset)}</h2><p><span class={`state ${status.split(' ')[0].toLowerCase()}`}>{status}</span>{week !== now && <button type="button" class="link" onClick={() => setWeek(now)}>Go to this week</button>}</p></div>
               <button type="button" aria-label="Next week" onClick={() => setWeek(addDays(week, 7))}>Next</button>
             </div>
+            <nav class="strip" aria-label="Weeks" ref={strip}>{[-3, -2, -1, 0, 1, 2].map((n) => addDays(now, n * 7)).map((w) => <button type="button" key={w} aria-current={w === week ? 'date' : undefined} onClick={() => setWeek(w)}>{fmt(w)}{w === now && <span>This week</span>}</button>)}</nav>
             <WeekView ctx={ctx} updates={updates} tasks={tasks} />
           </>
         )}
@@ -448,16 +543,19 @@ function Workspace({ store, me }) {
         {tab === 'team' && me.admin && <Team ctx={ctx} />}
       </main>
       {sheet?.kind === 'task' && <TaskSheet key={sheet.task.id} task={sheet.task} ctx={ctx} onClose={close} />}
-      {sheet?.kind === 'progress' && project && <ProgressSheet project={project} update={(updates || []).find((u) => u.projectId === project.id)} week={week} ctx={ctx} onClose={close} />}
+      {sheet?.kind === 'progress' && project && <ProgressSheet project={project} ctx={ctx} onClose={close} />}
       {sheet?.kind === 'project' && project && <ProjectSheet project={project} ctx={ctx} onClose={close} />}
       {sheet?.kind === 'newProject' && <Sheet title="Add project" onClose={close}><ProjectForm ctx={ctx} onClose={close} /></Sheet>}
       {sheet?.kind === 'member' && <MemberSheet member={sheet.member} email={sheet.email} ctx={ctx} onClose={close} />}
-      {error && <p class="toast" role="alert">{error}</p>}
+      {picking && picked && <PicMenu key={picking.id} task={picked} rect={picking.rect} ctx={ctx} onClose={() => pick(null)} />}
+      {error ? <p class="toast bad" role="alert">{error}</p> : said && (
+        <div class="toast" role="status"><span>{said.text}</span>{said.undo && <button type="button" onClick={() => { said.undo().catch((e) => fail(explain(e))); setSaid(null); }}>Undo</button>}</div>
+      )}
     </>
   );
 }
 
-const Shell = ({ children }) => <div class="gate"><h1>Obsidian tracker</h1>{children}</div>;
+const Shell = ({ children }) => <div class="gate"><h1><Mark />Obsidian Tracker</h1>{children}</div>;
 
 function SignIn({ store }) {
   const [mode, setMode] = useState('in');

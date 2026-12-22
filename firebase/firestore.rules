@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace OWNER_EMAIL (lower case) before publishing. The owner is always an administrator.
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function email() { return request.auth.token.email.lower(); }
+    function owner() { return verified() && email() == 'OWNER_EMAIL'; }
+    function accessPath() { return /databases/$(database)/documents/access/$(email()); }
+    function member() { return owner() || (verified() && exists(accessPath())); }
+    function admin() { return owner() || (verified() && exists(accessPath()) && get(accessPath()).data.role == 'admin'); }
+    // Every change carries the name of the person who made it and the server's own time.
+    function signed() {
+      return request.resource.data.updatedAt == request.time
+        && (admin() || request.resource.data.updatedBy == get(accessPath()).data.memberId);
+    }
+    function text(field, max) { return request.resource.data[field] is string && request.resource.data[field].size() <= max; }
+
+    match /access/{id} {
+      allow get: if verified() && (email() == id || admin());
+      allow list, write: if admin();
+    }
+    match /members/{id} {
+      allow read: if member();
+      allow write: if admin();
+    }
+    match /settings/{id} {
+      allow read: if member();
+      allow write: if admin();
+    }
+    match /projects/{id} {
+      allow read: if member();
+      allow create: if member() && signed() && text('name', 200) && (admin() || request.resource.data.archived == false);
+      allow update: if member() && signed() && text('name', 200)
+        && (admin() || request.resource.data.archived == resource.data.archived);
+      allow delete: if admin();
+    }
+    match /updates/{id} {
+      allow read: if member();
+      allow create, update: if member() && signed() && text('progress', 8000)
+        && id == request.resource.data.projectId + '_' + request.resource.data.week;
+      allow delete: if admin();
+    }
+    match /tasks/{id} {
+      allow read, delete: if member();
+      allow create, update: if member() && signed() && text('text', 4000) && request.resource.data.pics is list;
+    }
+  }
+}

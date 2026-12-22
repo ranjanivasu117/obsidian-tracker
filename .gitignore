@@ -1,0 +1,6 @@
+node_modules/
+test/.rules
+*-debug.log
+*master-list*.json
+*backup*.json
+*.xlsx

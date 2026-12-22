@@ -1,0 +1,26 @@
+import writeExcelFile from 'write-excel-file/browser';
+
+export function saveFile(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
+}
+
+// Same column order as the original master list.
+export async function exportExcel({ projects, up, byProject, members, label, week }) {
+  const head = (value) => ({ value, fontWeight: 'bold', backgroundColor: '#16191c', textColor: '#ffffff', wrap: true, alignVertical: 'top' });
+  const cell = (value) => (value ? { value: String(value), type: String, wrap: true, alignVertical: 'top' } : null);
+  const step = (t, i) => {
+    const who = t.pics.map((id) => members.get(id)?.name).filter(Boolean).join(', ');
+    const notes = [who && `PIC: ${who}`, t.due && `Due: ${t.due}`, t.done && 'Done'].filter(Boolean).join('; ');
+    return `${i + 1}. ${t.text}${notes ? ` [${notes}]` : ''}`;
+  };
+  const data = [
+    ['No.', 'Project type', 'Project name or partnership', 'Category', 'Previous discussion', `Progress, ${label}`, 'Next steps'].map(head),
+    ...projects.map((p) => [{ value: p.no, type: Number, alignVertical: 'top' }, cell(p.type), cell(p.name), cell(p.category), cell(p.background), cell(up.get(p.id)?.progress), cell((byProject.get(p.id) || []).map(step).join('\n'))]),
+  ];
+  const file = await writeExcelFile(data, { sheet: `Week ${week}`, columns: [6, 18, 28, 16, 45, 50, 60].map((width) => ({ width })), stickyRowsCount: 1 });
+  saveFile(await file.toBlob(), `Obsidian weekly tracker ${week}.xlsx`);
+}

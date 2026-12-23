@@ -160,12 +160,14 @@ try {
   await ben.getByRole('button', { name: 'Capacity', exact: true }).click();
   const box = (p, unit) => p.locator('.cap-group input').nth(unit);
   await box(ben, 0).fill('1,250.5'); await box(ben, 0).press('Enter');
-  await ada.locator('.totals .lead', { hasText: '1,250.5' }).waitFor();
+  await ada.locator('.totals .lead', { hasText: /,\d50\.5 MWac/ }).waitFor();
   await box(ada, 1).fill('abc'); await box(ada, 1).press('Enter');
   await ada.getByText('Enter a number only').waitFor();
   assert.equal(await box(ada, 1).inputValue(), '');
-  await box(ada, 1).fill('200'); await box(ada, 1).press('Enter');
-  await ben.locator('.totals .lead', { hasText: '200' }).waitFor(); step('capacity syncs and totals update');
+  await box(ada, 1).fill('1600'); await box(ada, 1).press('Enter');
+  await ben.locator('.totals .lead', { hasText: '1,600 MWp' }).waitFor();
+  await box(ada, 2).fill('77'); await box(ada, 2).press('Enter');
+  await ben.locator('.totals .lead', { hasText: '77 MWh' }).waitFor(); assert.equal(await box(ada, 0).inputValue(), '1,250.5'); step('capacity syncs and totals update');
   assert.ok(await ben.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   await ben.getByRole('button', { name: 'Week', exact: true }).click();
   await ada.getByRole('button', { name: 'Team', exact: true }).click();

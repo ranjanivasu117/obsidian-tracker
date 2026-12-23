@@ -331,7 +331,7 @@ function Capacity({ ctx }) {
   const done = live.filter(recorded).length;
   const rows = live.filter((p) => (!blank || !recorded(p)) && (!q || [p.name, p.type, p.category].join(' ').toLowerCase().includes(q.toLowerCase())));
   const groups = [...new Set(rows.map(typeOf))].sort((a, b) => (a === TYPES_BLANK) - (b === TYPES_BLANK));
-  const use = async (p, s) => { try { await ctx.store.saveProject({ id: p.id, ...s }); ctx.say(`${p.name} capacity saved`, () => ctx.store.saveProject({ id: p.id, mwac: null, mwh: null })); } catch (e) { ctx.fail(explain(e)); } };
+  const use = async (p, s) => { try { await ctx.store.saveProject({ id: p.id, ...s }); ctx.say(`${p.name} capacity saved`, () => ctx.store.saveProject({ id: p.id, mwac: null, mwp: null, mwh: null })); } catch (e) { ctx.fail(explain(e)); } };
   return (
     <div class="narrow capacity">
       <div class="title-row"><h2>Project capacity</h2></div>

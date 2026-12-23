@@ -22,9 +22,9 @@ export async function exportExcel({ projects, up, byProject, members, label, wee
   const people = (p) => contactsOf(p).map((c) => [c.name, c.role, c.phone].filter(Boolean).join(', ')).join('\n');
   const entry = (u) => u && `${u.carried ? `[Carried over from week of ${u.week}]\n` : ''}${u.progress}${u.resolved ? '\n[Resolved]' : ''}`;
   const data = [
-    ['No.', 'Project type', 'Project name or partnership', 'Category', 'Previous discussion', `Progress, ${label}`, 'Next steps', 'Client PIC', 'Solar (MWac)', 'BESS (MWh)'].map(head),
-    ...projects.map((p) => [{ value: p.no, type: Number, alignVertical: 'top' }, cell(p.type), cell(p.name), cell(p.category), cell(p.background), cell(entry(up.get(p.id))), cell((byProject.get(p.id) || []).map(step).join('\n')), cell(people(p)), figure(p.mwac), figure(p.mwh)]),
+    ['No.', 'Project type', 'Project name or partnership', 'Category', 'Previous discussion', `Progress, ${label}`, 'Next steps', 'Client PIC', 'Solar (MWac)', 'Solar (MWp)', 'BESS (MWh)'].map(head),
+    ...projects.map((p) => [{ value: p.no, type: Number, alignVertical: 'top' }, cell(p.type), cell(p.name), cell(p.category), cell(p.background), cell(entry(up.get(p.id))), cell((byProject.get(p.id) || []).map(step).join('\n')), cell(people(p)), figure(p.mwac), figure(p.mwp), figure(p.mwh)]),
   ];
-  const file = await writeExcelFile(data, { sheet: `Week ${week}`, columns: [6, 18, 28, 16, 45, 50, 60, 36, 14, 14].map((width) => ({ width })), stickyRowsCount: 1 });
+  const file = await writeExcelFile(data, { sheet: `Week ${week}`, columns: [6, 18, 28, 16, 45, 50, 60, 36, 14, 14, 14].map((width) => ({ width })), stickyRowsCount: 1 });
   saveFile(await file.toBlob(), `Obsidian weekly tracker ${week}.xlsx`);
 }

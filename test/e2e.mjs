@@ -132,6 +132,20 @@ try {
   await ben.getByText('Weekly history').waitFor();
   assert.equal(await ben.getByRole('button', { name: 'Archive project' }).count(), 0);
   if (shots) await ben.screenshot({ path: `${shots}/phone-project.png` });
+  for (const [who, tel] of [['Client One', '012-345 6789'], ['Client Two', '+60 3-1234 5678']]) {
+    await ben.getByRole('button', { name: 'Add client PIC' }).click();
+    await ben.fill('#c-name', who);
+    if (who === 'Client One') { await ben.getByRole('button', { name: 'Save client PIC' }).click(); await ben.getByText('Enter a full phone number').waitFor(); }
+    await ben.fill('#c-phone', tel);
+    await ben.getByRole('button', { name: 'Save client PIC' }).click();
+    await ben.locator('.contacts li', { hasText: who }).waitFor();
+  }
+  await row(ada).getByText('Client PIC: Client One +1').waitFor();
+  assert.deepEqual(await ben.locator('.contacts a').evaluateAll((l) => l.map((a) => a.getAttribute('href'))), ['tel:0123456789', 'tel:+60312345678']);
+  await ben.getByRole('button', { name: 'Remove Client Two' }).click();
+  await row(ada).getByText('Client PIC: Client One', { exact: true }).waitFor();
+  await ben.getByRole('button', { name: 'Undo' }).click();
+  await row(ada).getByText('Client PIC: Client One +1').waitFor(); step('member adds several client PICs, removes one and undoes it');
   await ben.selectOption('#q-category', '+');
   await ben.fill('#q-category', 'Pilot scheme');
   await ben.getByRole('button', { name: 'Add', exact: true }).click();
@@ -142,6 +156,18 @@ try {
   await ben.selectOption('#f-cat', '');
   for (const p of [ada, ben]) assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
 
+  await ada.getByRole('button', { name: 'Capacity', exact: true }).click();
+  await ben.getByRole('button', { name: 'Capacity', exact: true }).click();
+  const box = (p, unit) => p.locator('.cap-group input').nth(unit);
+  await box(ben, 0).fill('1,250.5'); await box(ben, 0).press('Enter');
+  await ada.locator('.totals .lead', { hasText: '1,250.5' }).waitFor();
+  await box(ada, 1).fill('abc'); await box(ada, 1).press('Enter');
+  await ada.getByText('Enter a number only').waitFor();
+  assert.equal(await box(ada, 1).inputValue(), '');
+  await box(ada, 1).fill('200'); await box(ada, 1).press('Enter');
+  await ben.locator('.totals .lead', { hasText: '200' }).waitFor(); step('capacity syncs and totals update');
+  assert.ok(await ben.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  await ben.getByRole('button', { name: 'Week', exact: true }).click();
   await ada.getByRole('button', { name: 'Team', exact: true }).click();
   await ada.fill('#new-type', 'EPCC');
   await ada.locator('.list-editor').first().getByRole('button', { name: 'Add' }).click();

@@ -50,6 +50,13 @@ export function previewStore(seed) {
     async saveTask(t) { put('tasks', t.id ? { ...t, ...by() } : { done: false, superseded: false, closedWeek: OPEN, ...t, id: id(), ...by() }); },
     async deleteTask(x) { db.tasks = db.tasks.filter((t) => t.id !== x); emit(); },
     async saveProject(p) { put('projects', { archived: false, ...p, id: p.id || id(), ...by() }); },
+    async saveContact(projectId, { id: cid, ...contact }) {
+      put('projects', { id: projectId, contacts: { ...db.projects.find((p) => p.id === projectId).contacts, [cid]: contact }, ...by() });
+    },
+    async removeContact(projectId, cid) {
+      const { [cid]: gone, ...contacts } = db.projects.find((p) => p.id === projectId).contacts;
+      put('projects', { id: projectId, contacts, ...by() });
+    },
     async saveMember(m, email, old) {
       const mid = m.id || id();
       db.access = db.access.filter((a) => a.id !== old);

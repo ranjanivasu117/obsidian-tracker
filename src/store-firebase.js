@@ -101,6 +101,9 @@ export function firebaseStore(config, emulator) {
       if (id) await updateDoc(doc(db, 'projects', id), { ...data, ...by() });
       else await setDoc(doc(collection(db, 'projects')), { archived: false, ...data, ...by() });
     },
+    // Each contact is its own field, so two people adding contacts at once do not overwrite each other.
+    async saveContact(projectId, { id, ...contact }) { await updateDoc(doc(db, 'projects', projectId), { [`contacts.${id}`]: contact, ...by() }); },
+    async removeContact(projectId, id) { await updateDoc(doc(db, 'projects', projectId), { [`contacts.${id}`]: deleteField(), ...by() }); },
     async saveMember(m, email, oldEmail) {
       const batch = writeBatch(db);
       const id = m.id || doc(collection(db, 'members')).id;

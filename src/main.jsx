@@ -1,7 +1,9 @@
-import { render } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext, render } from 'preact';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { OPEN, CLOSE_DAYS, addDays, fmt, lastWeekOf, mondayOf, priorEntry, progressInWeek, stamp, tasksInWeek, todayMY, weekLabel } from './weeks.js';
 import { Conflict, explain } from './store-firebase.js';
+import { UNITS, parseCapacity, recorded, show as figure, suggestCapacity, total } from './capacity.js';
+import { contactsOf, dial } from './contacts.js';
 import { exportExcel, saveFile } from './export.js';
 
 const TYPES_BLANK = 'Unassigned type';
@@ -21,13 +23,18 @@ function useList(store, kind, arg, onError) {
   return rows;
 }
 
+// An open dialog blocks everything outside it, so messages and Undo have to appear inside it.
+const Notice = createContext(null);
+
 function Sheet({ title, onClose, children }) {
   const ref = useRef();
+  const notice = useContext(Notice);
   useEffect(() => { ref.current.showModal(); }, []);
   return (
     <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <header class="sheet-head"><h2>{title}</h2><button type="button" class="quiet" onClick={onClose}>Close</button></header>
       {children}
+      {notice}
     </dialog>
   );
 }
@@ -251,6 +258,111 @@ function ProjectForm({ project, ctx, onClose }) {
   );
 }
 
+function ContactForm({ project, contact, ctx, onClose }) {
+  const [f, setF] = useState({ name: '', role: '', phone: '', ...contact });
+  const on = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const save = async () => {
+    const [name, role, phone] = [f.name, f.role, f.phone].map((x) => x.trim());
+    if (!name) throw new Error('Enter the name of the client PIC.');
+    if (!/^\+?[\d\s()-]+$/.test(phone) || phone.replace(/\D/g, '').length < 7) throw new Error('Enter a full phone number, such as 012-345 6789 or +60 12-345 6789.');
+    await ctx.store.saveContact(project.id, { id: contact?.id || crypto.randomUUID().slice(0, 8), name, role, phone, added: contact?.added || Date.now() });
+    ctx.say('Client PIC saved'); onClose();
+  };
+  return (
+    <div class="contact-form">
+      <Form onSave={save} saveLabel="Save client PIC" extra={<button type="button" onClick={onClose}>Cancel</button>}>
+        <label for="c-name">Name</label>
+        <input id="c-name" maxLength="100" autocomplete="off" value={f.name} onInput={on('name')} />
+        <div class="pair">
+          <div><label for="c-phone">Phone number</label><input id="c-phone" type="tel" maxLength="30" autocomplete="off" value={f.phone} onInput={on('phone')} /></div>
+          <div><label for="c-role">Position (optional)</label><input id="c-role" maxLength="100" autocomplete="off" value={f.role} onInput={on('role')} /></div>
+        </div>
+      </Form>
+    </div>
+  );
+}
+
+function Contacts({ project, ctx }) {
+  const [editing, setEditing] = useState(null);
+  const contacts = contactsOf(project);
+  const remove = async (c) => {
+    try { await ctx.store.removeContact(project.id, c.id); ctx.say(`${c.name} removed`, () => ctx.store.saveContact(project.id, c)); } catch (e) { ctx.fail(explain(e)); }
+  };
+  return (
+    <section class="contacts">
+      <h3>Client PIC</h3>
+      {contacts.length > 0 && <ul>{contacts.map((c) => (
+        <li key={c.id}>{editing === c.id ? <ContactForm project={project} contact={c} ctx={ctx} onClose={() => setEditing(null)} /> : (
+          <>
+            <div><strong>{c.name}</strong>{c.role && <span class="kind">{c.role}</span>}</div>
+            <a href={dial(c.phone)}>{c.phone}</a>
+            <button type="button" class="add" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c.id)}>Edit</button>
+            <button type="button" class="add" aria-label={`Remove ${c.name}`} onClick={() => remove(c)}>Remove</button>
+          </>
+        )}</li>
+      ))}</ul>}
+      {editing === 'new' ? <ContactForm project={project} ctx={ctx} onClose={() => setEditing(null)} /> : <button type="button" onClick={() => setEditing('new')}>Add client PIC</button>}
+    </section>
+  );
+}
+
+// Saves when the person leaves the box or presses Enter.
+function Figure({ project, field, label, unit, ctx }) {
+  const saved = project[field] == null ? '' : figure(project[field]);
+  const save = async (e) => {
+    const box = e.target;
+    if (box.value === saved) return;
+    try {
+      const n = parseCapacity(box.value);
+      if (n === (project[field] ?? null)) { box.value = saved; return; }
+      await ctx.store.saveProject({ id: project.id, [field]: n });
+      ctx.say(`${project.name}: ${label} ${n == null ? 'cleared' : `${figure(n)} ${unit}`}`);
+    } catch (x) { box.value = saved; ctx.fail(explain(x)); }
+  };
+  return <label class="figure"><span>{label}</span><input key={saved} inputMode="decimal" maxLength="12" placeholder="Not set" defaultValue={saved} aria-label={`${label} in ${unit}, ${project.name}`} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} /><i>{unit}</i></label>;
+}
+const Figures = ({ project, ctx }) => UNITS.map(([field, label, unit]) => <Figure key={field} project={project} field={field} label={label} unit={unit} ctx={ctx} />);
+const sums = (list) => UNITS.map(([field, , unit]) => `${figure(total(list, field))} ${unit}`).join(', ');
+
+function Capacity({ ctx }) {
+  const [q, setQ] = useState('');
+  const [blank, setBlank] = useState(false);
+  const live = ctx.projects.filter((p) => !p.archived);
+  const done = live.filter(recorded).length;
+  const rows = live.filter((p) => (!blank || !recorded(p)) && (!q || [p.name, p.type, p.category].join(' ').toLowerCase().includes(q.toLowerCase())));
+  const groups = [...new Set(rows.map(typeOf))].sort((a, b) => (a === TYPES_BLANK) - (b === TYPES_BLANK));
+  const use = async (p, s) => { try { await ctx.store.saveProject({ id: p.id, ...s }); ctx.say(`${p.name} capacity saved`, () => ctx.store.saveProject({ id: p.id, mwac: null, mwh: null })); } catch (e) { ctx.fail(explain(e)); } };
+  return (
+    <div class="narrow capacity">
+      <div class="title-row"><h2>Project capacity</h2></div>
+      <div class="totals">
+        {UNITS.map(([field, label, unit]) => <div class="lead" key={field}><b>{figure(total(live, field))}</b> <span>{unit} {label === 'Solar' ? 'solar' : label}</span></div>)}
+        <button type="button" class="stat" aria-pressed={blank} onClick={() => setBlank(!blank)}><b>{live.length - done}</b><span>{live.length - done === 1 ? 'project' : 'projects'} not set</span></button>
+      </div>
+      <div class="filters"><input id="cap-q" type="search" placeholder="Search projects" aria-label="Search projects" value={q} onInput={(e) => setQ(e.target.value)} /></div>
+      {groups.map((g) => {
+        const list = rows.filter((p) => typeOf(p) === g);
+        return (
+          <section class="cap-group" key={g}>
+            <h3>{typeLabel(g)} <span>{sums(list)}</span></h3>
+            <ul>{list.map((p) => {
+              const s = !recorded(p) && suggestCapacity(p.background);
+              return (
+                <li key={p.id}>
+                  <button type="button" class="cap-name" onClick={() => ctx.open({ kind: 'project', id: p.id })}><span class="no">{p.no}</span><strong>{p.name}</strong></button>
+                  <Figures project={p} ctx={ctx} />
+                  {s && <button type="button" class="add use" onClick={() => use(p, s)}>Use {UNITS.filter(([k]) => s[k] != null).map(([k, , unit]) => `${figure(s[k])} ${unit}`).join(' and ')} from the background notes</button>}
+                </li>
+              );
+            })}</ul>
+          </section>
+        );
+      })}
+      {!rows.length && <p class="empty">No projects match.</p>}
+    </div>
+  );
+}
+
 function ProjectSheet({ project, ctx, onClose }) {
   const updates = useList(ctx.store, 'projectUpdates', project.id, ctx.fail);
   const tasks = useList(ctx.store, 'projectTasks', project.id, ctx.fail);
@@ -268,6 +380,9 @@ function ProjectSheet({ project, ctx, onClose }) {
             <button type="button" onClick={() => setEdit(true)}>Edit details</button>
             {ctx.me.admin && <button type="button" onClick={archive}>{project.archived ? 'Restore project' : 'Archive project'}</button>}
           </div>
+          <Contacts project={project} ctx={ctx} />
+          <h3>Capacity</h3>
+          <div class="figures"><Figures project={project} ctx={ctx} /></div>
           <h3>Weekly history</h3>
           {!updates || !tasks ? <p class="empty">Loading history</p> : !weeks.length && <p class="empty">No weekly entries yet.</p>}
           {weeks.map((w) => {
@@ -295,6 +410,7 @@ const statusOf = (e) => (!e ? 'waiting' : e.carried ? 'carried' : e.resolved ? '
 function Row({ p, entry, steps, ctx }) {
   const { open, members, week, updates } = ctx;
   const [all, setAll] = useState(false);
+  const contacts = contactsOf(p);
   const [label, tone] = STATUS[statusOf(entry)];
   const more = steps.length - STEPS_SHOWN;
   const resolve = async () => {
@@ -306,7 +422,7 @@ function Row({ p, entry, steps, ctx }) {
     <article class="row">
       <button type="button" class="proj" onClick={() => open({ kind: 'project', id: p.id })}>
         <span class="no">{p.no}</span>
-        <span><strong>{p.name}</strong><span class={p.category && p.type ? 'kind' : 'kind unset'}>{p.category || (p.type ? 'Add category' : 'Add type and category')}</span></span>
+        <span><strong>{p.name}</strong><span class={p.category && p.type ? 'kind' : 'kind unset'}>{p.category || (p.type ? 'Add category' : 'Add type and category')}</span>{contacts.length > 0 && <span class="kind">Client PIC: {contacts[0].name}{contacts.length > 1 ? ` +${contacts.length - 1}` : ''}</span>}</span>
       </button>
       <div class="cell-status"><span class={`status ${tone}`}>{label}</span></div>
       <section>
@@ -376,7 +492,7 @@ function WeekView({ ctx, updates, tasks }) {
     if (show === 'missing' && own(p)) return false;
     if (show === 'untagged' && !pending.some((t) => !t.pics.length)) return false;
     if (show === 'late' && !pending.some(isLate)) return false;
-    return !q || [p.name, p.background, p.type, p.category, u, ...steps.map((t) => t.text)].join(' ').toLowerCase().includes(q.toLowerCase());
+    return !q || [p.name, p.background, p.type, p.category, ...contactsOf(p).map((c) => c.name), u, ...steps.map((t) => t.text)].join(' ').toLowerCase().includes(q.toLowerCase());
   });
   const people = [...members.values()].filter((m) => m.active).map((m) => [m, open.filter((t) => t.pics.includes(m.id)).length]);
   const most = Math.max(1, ...people.map(([, n]) => n));
@@ -577,9 +693,13 @@ function Workspace({ store, me }) {
   const project = sheet?.id && projects.find((p) => p.id === sheet.id);
   const closes = addDays(week, closeOffset);
   const status = week > now ? 'Upcoming' : today > closes ? 'Closed' : today === closes ? 'Closes today' : 'Open';
-  const tabs = [['week', 'Week'], ['mine', 'My actions', mine], ...(me.admin ? [['team', 'Team']] : [])];
+  const sheetOpen = sheet && (project || ['task', 'newProject', 'member'].includes(sheet.kind));
+  const notice = error ? <p class="toast bad" role="alert">{error}</p> : said && (
+    <div class="toast" role="status"><span>{said.text}</span>{said.undo && <button type="button" onClick={() => { said.undo().catch((e) => fail(explain(e))); setSaid(null); }}>Undo</button>}</div>
+  );
+  const tabs = [['week', 'Week'], ['mine', 'My actions', mine], ['capacity', 'Capacity'], ...(me.admin ? [['team', 'Team']] : [])];
   return (
-    <>
+    <Notice.Provider value={notice}>
       <header class="top">
         <h1><Mark />Obsidian Tracker</h1>
         <nav aria-label="Views">{tabs.map(([id, label, n]) => <button type="button" key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}{n ? <b>{n}</b> : null}</button>)}</nav>
@@ -602,6 +722,7 @@ function Workspace({ store, me }) {
           </>
         )}
         {tab === 'mine' && <MyActions ctx={ctx} tasks={tasks} />}
+        {tab === 'capacity' && <Capacity ctx={ctx} />}
         {tab === 'team' && me.admin && <Team ctx={ctx} />}
       </main>
       {sheet?.kind === 'task' && <TaskSheet key={sheet.task.id} task={sheet.task} ctx={ctx} onClose={close} />}
@@ -610,10 +731,8 @@ function Workspace({ store, me }) {
       {sheet?.kind === 'newProject' && <Sheet title="Add project" onClose={close}><ProjectForm ctx={ctx} onClose={close} /></Sheet>}
       {sheet?.kind === 'member' && <MemberSheet member={sheet.member} email={sheet.email} ctx={ctx} onClose={close} />}
       {picking && picked && <PicMenu key={picking.id} task={picked} rect={picking.rect} ctx={ctx} onClose={() => pick(null)} />}
-      {error ? <p class="toast bad" role="alert">{error}</p> : said && (
-        <div class="toast" role="status"><span>{said.text}</span>{said.undo && <button type="button" onClick={() => { said.undo().catch((e) => fail(explain(e))); setSaid(null); }}>Undo</button>}</div>
-      )}
-    </>
+      {!sheetOpen && notice}
+    </Notice.Provider>
   );
 }
 

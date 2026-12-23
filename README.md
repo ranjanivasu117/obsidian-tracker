@@ -22,6 +22,7 @@ A weekly project tracker for a small team. Each person signs in with their own e
 - A week starts on Monday, Malaysia time. The closing day is set in *Team*.
 - Unresolved progress and open next steps move into each new week until resolved or ticked done. An admin can switch this off in *Team*.
 - Anyone can pick or add a project type and category from the project itself. The admin manages both lists in *Team*.
+- Each project holds any number of client PICs with phone numbers. *Capacity* records solar (MWac) and storage (MWh) per project, with totals by type.
 - Members land on the steps assigned to them after signing in.
 - If two people edit the same progress entry, the second is shown the first's text and can combine both.
 
